@@ -35,6 +35,14 @@ build/
 out/
 target/
 *.tsbuildinfo
+.next/
+coverage/
+next-env.d.ts
+packages/db/src/generated/
+
+# Local app data and uploads
+.data/
+uploads/
 
 # Temporary video/media
 tmp/
