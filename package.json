@@ -5,7 +5,7 @@
   "type": "module",
   "packageManager": "pnpm@10.34.10",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.12"
   },
   "scripts": {
     "dev": "pnpm -r --if-present dev",
@@ -13,11 +13,21 @@
     "lint": "eslint .",
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "test:db": "vitest run --config vitest.db.config.ts",
+    "postinstall": "pnpm --filter @clipmik/db generate",
+    "db:generate": "pnpm --filter @clipmik/db generate",
+    "db:validate": "pnpm --filter @clipmik/db validate",
+    "db:migrate:dev": "pnpm --filter @clipmik/db migrate:dev",
+    "db:migrate:deploy": "pnpm --filter @clipmik/db migrate:deploy",
+    "db:migrate:status": "pnpm --filter @clipmik/db migrate:status",
+    "db:drift": "pnpm --filter @clipmik/db drift",
+    "db:studio": "pnpm --filter @clipmik/db studio"
   },
   "devDependencies": {
     "@eslint/js": "^9.35.0",
     "@types/node": "^22.18.0",
+    "dotenv": "^17.2.0",
     "eslint": "^9.35.0",
     "tsx": "^4.20.5",
     "typescript": "^5.9.2",

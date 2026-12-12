@@ -5,6 +5,7 @@ export default defineConfig({
     environment: 'node',
     include: ['**/*.db.test.ts'],
     exclude: ['**/node_modules/**'],
+    setupFiles: ['./vitest.db.setup.ts'],
     fileParallelism: false,
     sequence: {
       concurrent: false,

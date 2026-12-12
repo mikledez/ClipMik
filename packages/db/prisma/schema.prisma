@@ -1,0 +1,70 @@
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  importFileExtension = "ts"
+  moduleFormat        = "esm"
+  runtime             = "nodejs"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum VideoSourceStatus {
+  PROCESSING
+  READY
+  FAILED
+}
+
+enum ClipStatus {
+  QUEUED
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+model VideoSource {
+  id               String            @id @default(cuid())
+  title            String
+  originalFilename String
+  storageKey       String            @unique
+  mimeType         String?
+  sizeBytes        BigInt
+  durationMs       Int?
+  width            Int?
+  height           Int?
+  status           VideoSourceStatus @default(PROCESSING)
+  error            String?
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  clips            Clip[]
+
+  @@index([status, updatedAt])
+  @@index([createdAt])
+}
+
+model Clip {
+  id               String      @id @default(cuid())
+  videoSourceId    String
+  videoSource      VideoSource @relation(fields: [videoSourceId], references: [id], onDelete: Cascade)
+  title            String
+  startMs          Int
+  endMs            Int
+  preset           String      @default("vertical-9x16")
+  status           ClipStatus  @default(QUEUED)
+  progress         Int         @default(0)
+  attempts         Int         @default(0)
+  queueJobId       String?     @unique
+  outputStorageKey String?
+  outputSizeBytes  BigInt?
+  outputDurationMs Int?
+  error            String?
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+  startedAt        DateTime?
+  finishedAt       DateTime?
+
+  @@index([status, updatedAt])
+  @@index([videoSourceId])
+  @@index([createdAt])
+}
