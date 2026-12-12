@@ -3,6 +3,12 @@
   "model": "opencode/deepseek-v4.1-flash-free",
   "default_agent": "build",
 
+  // Token efficiency: every turn re-sends the whole context, so keep it small.
+  // Compact earlier (reserve 40% of the window) instead of running up to ~190k.
+  "compaction": { "auto": true, "buffer": "40%" },
+  // Large tool outputs are truncated and saved to disk instead of filling context.
+  "tool_output": { "max_lines": 400, "max_bytes": 20000 },
+
   // Global safety policy. Rules are ordered broad-first: later rules win.
   "permissions": [
     // Protect everything outside this project. Worktrees of this project stay allowed.
@@ -21,8 +27,12 @@
     { "action": "shell", "resource": "git branch --show-current", "effect": "allow" },
     { "action": "shell", "resource": "git rev-parse *", "effect": "allow" },
 
+    // Pushing always needs explicit user approval.
+    { "action": "shell", "resource": "git push *", "effect": "ask" },
+
     // Hard denials: no approval can override these.
-    { "action": "shell", "resource": "git push *", "effect": "deny" },
+    { "action": "shell", "resource": "git push --force*", "effect": "deny" },
+    { "action": "shell", "resource": "git push -f*", "effect": "deny" },
     { "action": "shell", "resource": "git reset --hard *", "effect": "deny" },
     { "action": "shell", "resource": "git clean *", "effect": "deny" },
     { "action": "shell", "resource": "rm -rf *", "effect": "deny" },
@@ -33,26 +43,51 @@
   ],
 
   "agents": {
-    // Build orchestrates CEW only. Deny every subagent first, then allow the three CEW roles.
+    // Build orchestrates CEW only. It does not read source code: exploration happens in
+    // subagents, whose contexts are discarded. Build reads plans and handoffs only.
     "build": {
       "permissions": [
         { "action": "subagent", "resource": "*", "effect": "deny" },
         { "action": "subagent", "resource": "planner", "effect": "allow" },
         { "action": "subagent", "resource": "implementer", "effect": "allow" },
-        { "action": "subagent", "resource": "reviewer", "effect": "allow" }
+        { "action": "subagent", "resource": "reviewer", "effect": "allow" },
+
+        { "action": "read", "resource": "*", "effect": "deny" },
+        { "action": "read", "resource": "docs/plans/*", "effect": "allow" },
+        { "action": "read", "resource": "*/docs/plans/*", "effect": "allow" },
+        { "action": "read", "resource": "AGENTS.md", "effect": "allow" },
+        { "action": "read", "resource": "*/AGENTS.md", "effect": "allow" },
+        { "action": "grep", "resource": "*", "effect": "deny" },
+        { "action": "glob", "resource": "*", "effect": "deny" },
+
+        // No reading source through the shell either.
+        { "action": "shell", "resource": "cat *", "effect": "deny" },
+        { "action": "shell", "resource": "sed *", "effect": "deny" },
+        { "action": "shell", "resource": "head *", "effect": "deny" },
+        { "action": "shell", "resource": "tail *", "effect": "deny" },
+        { "action": "shell", "resource": "less *", "effect": "deny" },
+        { "action": "shell", "resource": "find *", "effect": "deny" },
+        { "action": "shell", "resource": "grep *", "effect": "deny" },
+        { "action": "shell", "resource": "rg *", "effect": "deny" }
       ]
     },
 
-    // Planner is read-only: no edits, no mutating shell, no network, no child agents.
+    // Planner is read-only except for writing its plan to docs/plans/.
+    // No mutating shell, no network, no child agents.
     "planner": {
+      "model": { "providerID": "opencode", "model": "deepseek-v4.1-flash-free", "variant": "high" },
+      "steps": 30,
       "permissions": [
         { "action": "subagent", "resource": "*", "effect": "deny" },
         { "action": "edit", "resource": "*", "effect": "deny" },
+        { "action": "edit", "resource": "docs/plans/*", "effect": "allow" },
+        { "action": "edit", "resource": "*/docs/plans/*", "effect": "allow" },
         { "action": "execute", "resource": "*", "effect": "deny" },
         { "action": "webfetch", "resource": "*", "effect": "deny" },
         { "action": "websearch", "resource": "*", "effect": "deny" },
         { "action": "read", "resource": "*.env", "effect": "deny" },
         { "action": "read", "resource": "*.env.*", "effect": "deny" },
+        { "action": "read", "resource": "*node_modules*", "effect": "deny" },
         { "action": "shell", "resource": "*", "effect": "deny" },
         { "action": "shell", "resource": "git status *", "effect": "allow" },
         { "action": "shell", "resource": "git diff *", "effect": "allow" },
@@ -66,7 +101,10 @@
     },
 
     // Reviewer has the same read-only restrictions and inspects changes independently.
+    // Scoped to the diff: no dependency internals.
     "reviewer": {
+      "model": { "providerID": "opencode", "model": "deepseek-v4.1-flash-free", "variant": "low" },
+      "steps": 25,
       "permissions": [
         { "action": "subagent", "resource": "*", "effect": "deny" },
         { "action": "edit", "resource": "*", "effect": "deny" },
@@ -75,6 +113,7 @@
         { "action": "websearch", "resource": "*", "effect": "deny" },
         { "action": "read", "resource": "*.env", "effect": "deny" },
         { "action": "read", "resource": "*.env.*", "effect": "deny" },
+        { "action": "read", "resource": "*node_modules*", "effect": "deny" },
         { "action": "shell", "resource": "*", "effect": "deny" },
         { "action": "shell", "resource": "git status *", "effect": "allow" },
         { "action": "shell", "resource": "git diff *", "effect": "allow" },
@@ -90,6 +129,8 @@
     // Implementer may edit only inside this project. Outside paths stay denied (external_directory).
     // Guardrail files are excluded so an approved plan cannot silently weaken policy.
     "implementer": {
+      "model": { "providerID": "opencode", "model": "deepseek-v4.1-flash-free", "variant": "low" },
+      "steps": 60,
       "permissions": [
         { "action": "subagent", "resource": "*", "effect": "deny" },
         { "action": "execute", "resource": "*", "effect": "deny" },
