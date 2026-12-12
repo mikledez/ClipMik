@@ -1,12 +1,18 @@
 import * as fsp from 'node:fs/promises';
 import { join } from 'node:path';
 
-const PROBE_FILE_PATTERN = /^probe-.*\.media$/;
+/** Temp downloads made by `downloadToTemp`. */
+export const TEMP_FILE_PATTERN = /^(?:probe|render)-.*\.media$/;
+/**
+ * Render outputs left in storage staging by a crashed render. Only the
+ * `render-` prefix: other staging files (uploads) belong to the web process.
+ */
+export const RENDER_STAGING_PATTERN = /^render-.*\.part$/;
 
 export interface TempSweepResult {
-  /** Probe files removed because they were older than the TTL. */
+  /** Temp downloads removed because they were older than the TTL. */
   removed: number;
-  /** Probe files younger than the TTL. */
+  /** Temp downloads younger than the TTL. */
   kept: number;
 }
 
@@ -15,16 +21,18 @@ function errorCode(error: unknown): string | undefined {
 }
 
 /**
- * Remove stale `probe-*.media` downloads from the worker temp directory.
+ * Remove stale `probe-*.media` / `render-*.media` downloads from the worker
+ * temp directory (see `downloadToTemp`).
  *
- * Non-recursive and intentionally narrow: only files the probe processor
- * creates are considered. A missing directory is a no-op, and unlink failures
+ * Non-recursive and intentionally narrow: only files the media processors
+ * create are considered. A missing directory is a no-op, and unlink failures
  * never abort the sweep (the next startup tries again).
  */
 export async function sweepTempDir(
   dir: string,
   ttlMs: number,
   now: number = Date.now(),
+  pattern: RegExp = TEMP_FILE_PATTERN,
 ): Promise<TempSweepResult> {
   let entries;
   try {
@@ -40,7 +48,7 @@ export async function sweepTempDir(
   let kept = 0;
 
   for (const entry of entries) {
-    if (!entry.isFile() || !PROBE_FILE_PATTERN.test(entry.name)) {
+    if (!entry.isFile() || !pattern.test(entry.name)) {
       continue;
     }
 

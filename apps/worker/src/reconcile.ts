@@ -45,6 +45,7 @@ const FAILED_SOURCE_MESSAGE = 'Probe job failed; upload again';
 const FAILED_CLIP_MESSAGE = 'Render job failed; create a new clip';
 const FINISHED_SOURCE_MESSAGE = 'Probe job finished without a result';
 const FINISHED_CLIP_MESSAGE = 'Render job finished without a result';
+const NEVER_QUEUED_CLIP_MESSAGE = 'Render job was never queued; create a new clip';
 
 // `paused` is not in this BullMQ version's JobState type but can still be
 // observed in Redis, so compare as strings.
@@ -171,26 +172,35 @@ export function createReconciler(deps: ReconcileDeps): {
   }
 
   async function reconcileClip(clip: StaleClipRow, summary: ReconcileSummary): Promise<void> {
+    if (clip.status !== 'QUEUED' && clip.status !== 'RUNNING') {
+      return;
+    }
+    const fromStatus = clip.status;
+
+    let message: string;
     if (clip.queueJobId === null) {
-      logger.debug('skipping stale clip without a queue job id', { clipId: clip.id });
-      return;
+      // Nothing will ever pick this clip up (enqueue failed after the row was
+      // created); fail it rather than leave it "queued" forever.
+      message = NEVER_QUEUED_CLIP_MESSAGE;
+    } else {
+      // Decide by job state, not row age: a long render keeps its job
+      // `active`, and a retry waiting on backoff is `delayed`.
+      const outcome = await classifyJobSafely(clip.queueJobId, 'clip');
+      if (outcome === 'alive' || outcome === 'unknown' || outcome === 'error') {
+        return;
+      }
+      message =
+        outcome === 'lost'
+          ? LOST_CLIP_MESSAGE
+          : outcome === 'failed'
+            ? FAILED_CLIP_MESSAGE
+            : FINISHED_CLIP_MESSAGE;
     }
 
-    const outcome = await classifyJobSafely(clip.queueJobId, 'clip');
-    if (outcome === 'alive' || outcome === 'unknown' || outcome === 'error') {
-      return;
-    }
-
-    const message =
-      outcome === 'lost'
-        ? LOST_CLIP_MESSAGE
-        : outcome === 'failed'
-          ? FAILED_CLIP_MESSAGE
-          : FINISHED_CLIP_MESSAGE;
     try {
-      // `findStaleClips` is QUEUED-only in slice 1; RUNNING is reconciled by
-      // the render slice.
-      const updated = await repository.failStaleClip(clip.id, 'QUEUED', message);
+      // Guarded by the status we read, so a clip a worker claimed in the
+      // meantime is not clobbered.
+      const updated = await repository.failStaleClip(clip.id, fromStatus, message);
       if (updated > 0) {
         summary.failedClips += 1;
       }

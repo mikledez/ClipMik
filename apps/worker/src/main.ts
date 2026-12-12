@@ -1,3 +1,5 @@
+import { join } from 'node:path';
+
 import type { Job } from 'bullmq';
 import { Worker } from 'bullmq';
 
@@ -21,8 +23,9 @@ import {
   type MediaJobData,
 } from './queue';
 import { createReconciler } from './reconcile';
+import { createRenderClipProcessor } from './render-clip';
 import { createRepository } from './repository';
-import { sweepTempDir } from './temp-sweep';
+import { RENDER_STAGING_PATTERN, sweepTempDir } from './temp-sweep';
 import { withTimeout } from './with-timeout';
 
 const READY_TIMEOUT_MS = 15_000;
@@ -50,6 +53,20 @@ async function bootstrap(): Promise<void> {
   }
 
   const storage = await createReadyStorage(config, logger);
+
+  // Remove render outputs a crashed worker left in storage staging. Uploads in
+  // the same directory are left alone (different prefix).
+  try {
+    const swept = await sweepTempDir(
+      join(config.localStorageDir, '.staging'),
+      config.stagingTtlMs,
+      Date.now(),
+      RENDER_STAGING_PATTERN,
+    );
+    logger.info('render staging sweep completed', { ...swept });
+  } catch (error) {
+    logger.warn('render staging sweep failed', { error: toErrorMessage(error) });
+  }
   const prisma = createPrismaClient({ databaseUrl: config.databaseUrl });
   const queue = createMediaQueue(config, logger);
 
@@ -69,10 +86,18 @@ async function bootstrap(): Promise<void> {
     runProcess,
     tempDir: config.tempDir,
   });
-  const processor = createMediaProcessor({ probe: probeProcessor });
+  const renderProcessor = createRenderClipProcessor({
+    repository,
+    storage,
+    config,
+    logger,
+    runProcess,
+    tempDir: config.tempDir,
+  });
+  const processor = createMediaProcessor({ probe: probeProcessor, render: renderProcessor });
 
-  // One Worker on the shared `media` queue. Slice 2's render jobs use the same
-  // queue, so a second Worker would race this one for both job types.
+  // One Worker on the shared `media` queue dispatching by job name. A second
+  // Worker on the same queue would race this one for both job types.
   const worker = new Worker<MediaJobData>(
     WORKER_QUEUE_NAME,
     async (job, token) => {

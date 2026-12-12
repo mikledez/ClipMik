@@ -76,6 +76,8 @@ describe('buildClipArgs', () => {
         '-progress',
         'pipe:1',
         '-nostats',
+        '-f',
+        'mp4',
         '-y',
       ]),
     );

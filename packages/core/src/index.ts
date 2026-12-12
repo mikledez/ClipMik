@@ -23,6 +23,7 @@ export type { AppConfig, LogLevel, ParsedEnv } from './config';
 export * from './logger';
 export * from './ffmpeg/args';
 export * from './ffmpeg/ffprobe';
+export * from './ffmpeg/progress';
 export * from './storage/types';
 export * from './storage/keys';
 export * from './storage/local';

@@ -97,6 +97,10 @@ export function buildClipArgs(input: BuildClipArgsInput): string[] {
     '-progress',
     'pipe:1',
     '-nostats',
+    // Explicit container: the output path may be a staging file without a
+    // recognizable extension (e.g. `.part`).
+    '-f',
+    'mp4',
     '-y',
     outputPath,
   ];

@@ -1,9 +1,3 @@
-import { randomUUID } from 'node:crypto';
-import { createWriteStream } from 'node:fs';
-import * as fsp from 'node:fs/promises';
-import { join } from 'node:path';
-import { pipeline } from 'node:stream/promises';
-
 import type { Job } from 'bullmq';
 import {
   buildProbeArgs,
@@ -20,6 +14,7 @@ import {
 
 import { toErrorMessage } from './error-message';
 import type { RunProcess } from './process';
+import { downloadToTemp, removeQuietly } from './temp-file';
 import type { WorkerRepository } from './repository';
 
 export interface ProbeSourceDeps {
@@ -89,15 +84,7 @@ export function createProbeSourceProcessor(deps: ProbeSourceDeps): ProbeSourcePr
 
     let tempPath: string | undefined;
     try {
-      await fsp.mkdir(deps.tempDir, { recursive: true, mode: 0o700 });
-      tempPath = join(deps.tempDir, `probe-${randomUUID()}.media`);
-
-      const object = await storage.get(source.storageKey);
-      await pipeline(
-        object.stream,
-        createWriteStream(tempPath, { flags: 'wx', mode: 0o600 }),
-        { signal },
-      );
+      tempPath = await downloadToTemp(storage, source.storageKey, deps.tempDir, 'probe', signal);
 
       const result = await runProcess({
         command: config.ffprobePath,
@@ -154,7 +141,7 @@ export function createProbeSourceProcessor(deps: ProbeSourceDeps): ProbeSourcePr
       throw error;
     } finally {
       if (tempPath !== undefined) {
-        await fsp.unlink(tempPath).catch(() => undefined);
+        await removeQuietly(tempPath);
       }
     }
   };

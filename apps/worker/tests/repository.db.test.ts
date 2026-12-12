@@ -208,7 +208,7 @@ describe('worker repository', () => {
     expect(ids).not.toContain(ready.id);
   });
 
-  it('findStaleClips returns only QUEUED clips past the cutoff', async () => {
+  it('findStaleClips returns QUEUED and RUNNING clips past the cutoff', async () => {
     const now = Date.now();
     const old = new Date(now - 120_000);
     const cutoff = new Date(now - 60_000);
@@ -227,7 +227,30 @@ describe('worker repository', () => {
 
     expect(ids).toContain(stale.id);
     expect(ids).not.toContain(fresh.id);
-    expect(ids).not.toContain(running.id);
+    expect(ids).toContain(running.id);
     expect(ids).not.toContain(completed.id);
+  });
+
+  it('getRenderInput returns the clip with its source fields', async () => {
+    const source = await createSource({
+      status: 'READY',
+      durationMs: 9_000,
+      width: 1_920,
+      height: 1_080,
+    });
+    const clip = await createClip(source.id, { status: 'QUEUED' });
+
+    const input = await repository.getRenderInput(clip.id);
+
+    expect(input).toEqual({
+      id: clip.id,
+      status: 'QUEUED',
+      queueJobId: clip.queueJobId,
+      startMs: 0,
+      endMs: 1_000,
+      preset: 'vertical-9x16',
+      source: { status: 'READY', storageKey: source.storageKey, durationMs: 9_000 },
+    });
+    await expect(repository.getRenderInput('does-not-exist')).resolves.toBeNull();
   });
 });

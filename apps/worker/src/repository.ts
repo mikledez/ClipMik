@@ -13,6 +13,21 @@ export interface CompleteClipInput {
   outputDurationMs: number;
 }
 
+/** Everything the render processor needs, read in one query. */
+export interface RenderInput {
+  id: string;
+  status: ClipStatus;
+  queueJobId: string | null;
+  startMs: number;
+  endMs: number;
+  preset: string;
+  source: {
+    status: VideoSourceStatus;
+    storageKey: string;
+    durationMs: number | null;
+  };
+}
+
 export interface StaleSourceRow {
   id: string;
   updatedAt: Date;
@@ -49,6 +64,8 @@ export interface WorkerRepository {
     queueJobId: string | null;
     videoSourceId: string;
   } | null>;
+
+  getRenderInput(id: string): Promise<RenderInput | null>;
 
   claimClip(id: string, jobId: string): Promise<boolean>;
   updateClipProgress(id: string, progress: number): Promise<number>;
@@ -111,6 +128,28 @@ export function createRepository(prisma: PrismaClient): WorkerRepository {
           videoSourceId: true,
         },
       });
+    },
+
+    async getRenderInput(id) {
+      const clip = await prisma.clip.findUnique({
+        where: { id },
+        select: {
+          id: true,
+          status: true,
+          queueJobId: true,
+          startMs: true,
+          endMs: true,
+          preset: true,
+          videoSource: {
+            select: { status: true, storageKey: true, durationMs: true },
+          },
+        },
+      });
+      if (clip === null) {
+        return null;
+      }
+      const { videoSource, ...rest } = clip;
+      return { ...rest, source: videoSource };
     },
 
     async claimClip(id, jobId) {
@@ -202,10 +241,10 @@ export function createRepository(prisma: PrismaClient): WorkerRepository {
     },
 
     async findStaleClips(cutoff, limit) {
-      // RUNNING clips are intentionally excluded; the render slice owns that
-      // state and will add its own reconciliation once it exists.
+      // RUNNING is included: the reconciler decides by queue job state, so a
+      // long render whose job is still active is left alone.
       return prisma.clip.findMany({
-        where: { status: 'QUEUED', updatedAt: { lt: cutoff } },
+        where: { status: { in: ['QUEUED', 'RUNNING'] }, updatedAt: { lt: cutoff } },
         orderBy: { updatedAt: 'asc' },
         take: limit,
         select: { id: true, queueJobId: true, updatedAt: true, status: true },

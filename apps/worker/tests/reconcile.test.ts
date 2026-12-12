@@ -24,8 +24,16 @@ function sourceRow(id: string) {
   return { id, updatedAt: new Date(), status: 'PROCESSING' as const };
 }
 
-function clipRow(id: string, queueJobId: string | null) {
-  return { id, queueJobId, updatedAt: new Date(), status: 'QUEUED' as const };
+function clipRow(
+  id: string,
+  queueJobId: string | null,
+  status: 'QUEUED' | 'RUNNING' = 'QUEUED',
+) {
+  return { id, queueJobId, updatedAt: new Date(), status };
+}
+
+function jobInState(state: string) {
+  return { getState: vi.fn().mockResolvedValue(state) };
 }
 
 describe('createReconciler', () => {
@@ -104,7 +112,7 @@ describe('createReconciler', () => {
     expect(summary.failedClips).toBe(1);
   });
 
-  it('marks a clip FAILED when its queue job is missing and skips null job ids', async () => {
+  it('marks a clip FAILED when its queue job is missing and fails null job ids', async () => {
     const repository = createFakeRepository();
     repository.findStaleClips.mockResolvedValue([
       clipRow('clip_1', 'clip_1'),
@@ -121,8 +129,59 @@ describe('createReconciler', () => {
       'QUEUED',
       'Render job was lost; create a new clip',
     );
+    expect(repository.failStaleClip).toHaveBeenCalledWith(
+      'clip_2',
+      'QUEUED',
+      'Render job was never queued; create a new clip',
+    );
     expect(summary.checkedClips).toBe(2);
-    expect(summary.failedClips).toBe(1);
+    expect(summary.failedClips).toBe(2);
+  });
+
+  it('leaves a RUNNING clip alone while its job is active or delayed', async () => {
+    const repository = createFakeRepository();
+    repository.findStaleClips.mockResolvedValue([
+      clipRow('clip_1', 'clip_1', 'RUNNING'),
+      clipRow('clip_2', 'clip_2', 'RUNNING'),
+    ]);
+    const queue = {
+      getJob: vi
+        .fn()
+        .mockResolvedValueOnce(jobInState('active'))
+        .mockResolvedValueOnce(jobInState('delayed')),
+    };
+    const reconciler = createReconciler({ repository: asRepository(repository), queue, config, logger });
+
+    const summary = await reconciler.reconcileOnce();
+
+    expect(repository.failStaleClip).not.toHaveBeenCalled();
+    expect(summary).toMatchObject({ checkedClips: 2, failedClips: 0 });
+  });
+
+  it('fails a RUNNING clip whose job failed or vanished, guarded by RUNNING', async () => {
+    const repository = createFakeRepository();
+    repository.findStaleClips.mockResolvedValue([
+      clipRow('clip_1', 'clip_1', 'RUNNING'),
+      clipRow('clip_2', 'clip_2', 'RUNNING'),
+    ]);
+    const queue = {
+      getJob: vi.fn().mockResolvedValueOnce(jobInState('failed')).mockResolvedValueOnce(null),
+    };
+    const reconciler = createReconciler({ repository: asRepository(repository), queue, config, logger });
+
+    const summary = await reconciler.reconcileOnce();
+
+    expect(repository.failStaleClip).toHaveBeenCalledWith(
+      'clip_1',
+      'RUNNING',
+      'Render job failed; create a new clip',
+    );
+    expect(repository.failStaleClip).toHaveBeenCalledWith(
+      'clip_2',
+      'RUNNING',
+      'Render job was lost; create a new clip',
+    );
+    expect(summary.failedClips).toBe(2);
   });
 
   it('skips a row when the queue lookup fails without zeroing the counts', async () => {
