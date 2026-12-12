@@ -1,0 +1,18 @@
+{
+  "name": "@clipmik/worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "start": "tsx src/main.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@clipmik/core": "workspace:*",
+    "@clipmik/db": "workspace:*",
+    "bullmq": "^6.7.13",
+    "dotenv": "^17.4.2",
+    "ioredis": "^6.1.1"
+  }
+}

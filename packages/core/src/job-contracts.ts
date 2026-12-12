@@ -38,3 +38,34 @@ export function renderJobId(clipId: string): string {
   assertJobIdPart(clipId);
   return clipId;
 }
+
+/** Completed jobs retained per queue; enough for reconcile/debug without unbounded growth. */
+export const MEDIA_JOB_KEEP_COMPLETED = 1000;
+/** Failed jobs retained per queue. */
+export const MEDIA_JOB_KEEP_FAILED = 1000;
+
+export interface MediaJobOptionsConfig {
+  jobAttempts: number;
+  jobBackoffMs: number;
+}
+
+export interface MediaJobOptions {
+  attempts: number;
+  backoff: { type: 'exponential'; delay: number };
+  removeOnComplete: { count: number };
+  removeOnFail: { count: number };
+}
+
+/**
+ * Shared BullMQ job policy. The queue uses this as `defaultJobOptions`; enqueue
+ * helpers also pass it explicitly so the policy travels with the job even if a
+ * queue is constructed with different defaults (worker now, web later).
+ */
+export function mediaJobOptions(config: MediaJobOptionsConfig): MediaJobOptions {
+  return {
+    attempts: config.jobAttempts,
+    backoff: { type: 'exponential', delay: config.jobBackoffMs },
+    removeOnComplete: { count: MEDIA_JOB_KEEP_COMPLETED },
+    removeOnFail: { count: MEDIA_JOB_KEEP_FAILED },
+  };
+}

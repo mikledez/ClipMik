@@ -9,6 +9,7 @@
   },
   "scripts": {
     "dev": "pnpm -r --if-present dev",
+    "dev:worker": "pnpm --filter @clipmik/worker dev",
     "build": "pnpm -r --if-present build",
     "lint": "eslint .",
     "typecheck": "pnpm -r typecheck",
