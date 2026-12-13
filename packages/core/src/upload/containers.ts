@@ -2,14 +2,23 @@ import { fileTypeFromBuffer, fileTypeFromFile, type FileTypeResult } from 'file-
 import { MediaError } from '../errors';
 
 /**
- * Upload container pre-filter.
+ * Imported-recording container pre-filter.
  *
  * Detection is content-based (`file-type`), not extension-based. This is only
- * a cheap gate before the upload is accepted: a source becomes READY only
- * after the worker runs FFprobe and validates the stream layout.
+ * a cheap gate before an imported recording is accepted; FFprobe is the real
+ * validation, and a source becomes READY only after the worker probes it and
+ * validates the stream layout.
  */
 
-export const ALLOWED_VIDEO_EXTENSIONS = ['mp4', 'mov', 'm4v', 'mkv', 'webm'] as const;
+export const ALLOWED_VIDEO_EXTENSIONS = [
+  'mp4',
+  'mov',
+  'm4v',
+  'mkv',
+  'webm',
+  'mts',
+  'flv',
+] as const;
 export type AllowedVideoExtension = (typeof ALLOWED_VIDEO_EXTENSIONS)[number];
 
 export interface VideoContainer {

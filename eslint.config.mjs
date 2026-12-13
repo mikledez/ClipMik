@@ -20,9 +20,9 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
-    files: ['**/*.{ts,tsx,mts,cts}'],
+    files: ['**/*.{ts,tsx,mts,cts}', 'scripts/**/*.mjs'],
     rules: {
-      // TypeScript already reports undefined identifiers.
+      // TypeScript already reports undefined identifiers; scripts are Node-only.
       'no-undef': 'off',
     },
   },

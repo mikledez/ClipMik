@@ -9,8 +9,14 @@ export interface RunProcessOptions {
   signal?: AbortSignal;
   onStdout?: (chunk: string) => void;
   onStderr?: (chunk: string) => void;
-  /** Maximum bytes retained per stream. Defaults to 10 MiB. */
+  /** Maximum stdout bytes retained. Defaults to 10 MiB. Applies to stdout only. */
   maxBufferBytes?: number;
+  /**
+   * Whether stdout is retained in the result. Defaults to true. When false,
+   * chunks are still passed to `onStdout` but `result.stdout` is empty and
+   * stdout can never overflow.
+   */
+  retainStdout?: boolean;
 }
 
 export interface ProcessResult {
@@ -22,6 +28,7 @@ export interface ProcessResult {
 export type RunProcess = (options: RunProcessOptions) => Promise<ProcessResult>;
 
 const DEFAULT_MAX_BUFFER_BYTES = 10 * 1024 * 1024;
+const STDERR_KEEP_BYTES = 64 * 1024;
 const STDERR_TAIL_CHARS = 2000;
 const KILL_GRACE_MS = 2000;
 
@@ -36,6 +43,7 @@ const KILL_GRACE_MS = 2000;
 export function runProcess(options: RunProcessOptions): Promise<ProcessResult> {
   const { command, args, signal } = options;
   const maxBufferBytes = options.maxBufferBytes ?? DEFAULT_MAX_BUFFER_BYTES;
+  const retainStdout = options.retainStdout ?? true;
   const commandName = basename(command);
 
   return new Promise<ProcessResult>((resolve, reject) => {
@@ -78,37 +86,65 @@ export function runProcess(options: RunProcessOptions): Promise<ProcessResult> {
       signal?.removeEventListener('abort', onAbort);
     };
 
-    const append = (
-      chunks: Buffer[],
-      chunk: Buffer,
-      currentBytes: number,
+    const emit = (
       onChunk: ((value: string) => void) | undefined,
-    ): number => {
-      if (currentBytes >= maxBufferBytes) {
-        overflowed = true;
-        return currentBytes;
+      chunk: Buffer,
+    ): void => {
+      if (onChunk === undefined) {
+        return;
       }
-      const remaining = maxBufferBytes - currentBytes;
+      try {
+        onChunk(chunk.toString('utf8'));
+      } catch {
+        // Output callbacks are observational; they must not break the process.
+      }
+    };
+
+    const appendStdout = (chunk: Buffer): void => {
+      emit(options.onStdout, chunk);
+      if (!retainStdout) {
+        return;
+      }
+      if (stdoutBytes >= maxBufferBytes) {
+        overflowed = true;
+        return;
+      }
+      const remaining = maxBufferBytes - stdoutBytes;
       const kept = chunk.byteLength <= remaining ? chunk : chunk.subarray(0, remaining);
-      chunks.push(kept);
+      stdoutChunks.push(kept);
+      stdoutBytes += kept.byteLength;
       if (chunk.byteLength > remaining) {
         overflowed = true;
       }
-      if (onChunk !== undefined) {
-        try {
-          onChunk(kept.toString('utf8'));
-        } catch {
-          // Output callbacks are observational; they must not break the process.
+    };
+
+    // Keep only a bounded tail of stderr. Overflow is expected (FFmpeg emits
+    // large warnings on long renders) and must never fail a run.
+    const appendStderr = (chunk: Buffer): void => {
+      emit(options.onStderr, chunk);
+      stderrChunks.push(chunk);
+      stderrBytes += chunk.byteLength;
+      while (stderrBytes > STDERR_KEEP_BYTES) {
+        const excess = stderrBytes - STDERR_KEEP_BYTES;
+        const first = stderrChunks[0];
+        if (first === undefined) {
+          break;
+        }
+        if (first.byteLength <= excess) {
+          stderrChunks.shift();
+          stderrBytes -= first.byteLength;
+        } else {
+          stderrChunks[0] = first.subarray(excess);
+          stderrBytes -= excess;
         }
       }
-      return currentBytes + kept.byteLength;
     };
 
     child.stdout?.on('data', (chunk: Buffer) => {
-      stdoutBytes = append(stdoutChunks, chunk, stdoutBytes, options.onStdout);
+      appendStdout(chunk);
     });
     child.stderr?.on('data', (chunk: Buffer) => {
-      stderrBytes = append(stderrChunks, chunk, stderrBytes, options.onStderr);
+      appendStderr(chunk);
     });
 
     const onAbort = (): void => {
