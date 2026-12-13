@@ -1,136 +1,154 @@
-# StreamCut / CEW workspace
+# ClipMik
 
-This repository is the **CEW** (Contractor Engineering Workflow) configuration
-workspace for the StreamCut project. It currently contains the engineering
-process — agents, skills, permissions — and documentation. Application code
-lives in the StreamCut project itself; it is not implemented here.
+ClipMik turns long local stream recordings (Twitch VODs, OBS captures) into
+vertical 9:16 clips. You import a recording from disk, pick a start and end
+time in the browser, and a background worker renders a 1080×1920 H.264/AAC MP4
+that you can preview and download.
 
-CEW makes an AI coding session behave like a small engineering team:
+It runs entirely on your machine. Milestone 1 has **no authentication**, so
+everything binds to `127.0.0.1` only.
 
-| Role | Agent | Mode | Responsibility |
-| --- | --- | --- | --- |
-| Orchestrator | `build` | primary | Owns the request, approval gate, delegation, and final report |
-| Planner | `planner` | subagent | Read-only analysis and implementation plan |
-| Implementer | `implementer` | subagent | Executes the approved plan inside this project |
-| Reviewer | `reviewer` | subagent | Independent, read-only review of completed changes |
+## Architecture
 
-## Starting OpenCode
+```
+browser ──► apps/web (Next.js 16 + small Node server, 127.0.0.1:3000)
+               │  Prisma            │  BullMQ (enqueue only)
+               ▼                    ▼
+          PostgreSQL 17  ◄──── Redis 7 ────► apps/worker (FFprobe / FFmpeg)
+               ▲                                   │
+               └──────────── status, progress ─────┘
+                         .data/storage (sources/, clips/)
+```
 
-Open a terminal in this directory and run:
+| Path | What it is |
+|---|---|
+| `apps/web` | UI and JSON API. `server.ts` serves the media endpoints (HTTP Range with exact `Content-Length`; Next 16 strips that header from route handlers) and hands everything else to Next. It never runs FFmpeg. |
+| `apps/worker` | One BullMQ worker on the `media` queue: `probe-source` (FFprobe metadata) and `render-clip` (FFmpeg cut + 9:16 reframe, verified with FFprobe). It also runs a reconciler that repairs rows whose queue job was lost, and sweeps temp files at startup. |
+| `packages/core` | Shared domain code: config, validation schemas, timestamps, FFmpeg argument builders, local storage, import-path checks. |
+| `packages/db` | Prisma schema, migrations, and the client (PostgreSQL driver adapter). |
+| `packages/queue` | The shared BullMQ producer used by web and worker. |
+| `docker/compose.yaml` | PostgreSQL and Redis for local development. |
+
+### How imports work
+
+Recordings are imported by **local path**; there is no browser upload. A
+path is accepted only if, after resolving symlinks, it lies inside one of
+`IMPORT_DIRS` (default `./.data/imports`), is a regular file, and its content
+(not its extension) is a supported container: MP4/MOV/M4V, MKV, WebM, MPEG-TS
+(`.ts`) or FLV. FFprobe then validates the streams.
+
+The file is added to storage by **hard link**, falling back to a copy-on-write
+clone (APFS/btrfs) and then a plain copy. A multi-gigabyte recording on the
+same volume is therefore never duplicated, and the worker reads the stored
+file in place. Import only finished recordings. A hard link shares the file,
+so a recorder still writing to it would also change the stored copy.
+
+## Prerequisites
+
+- Node.js ≥ 22.12 and pnpm 10 (`corepack enable`)
+- Docker (Docker Desktop on macOS)
+- FFmpeg and FFprobe on `PATH` (`brew install ffmpeg`)
+
+## Setup
 
 ```sh
-opencode
+pnpm install                 # also generates the Prisma client
+cp .env.example .env         # development placeholders; adjust if needed
+pnpm infra:up                # Postgres + Redis on 127.0.0.1, waits until healthy
+pnpm db:migrate:deploy       # apply migrations to the dev database
 ```
 
-`build` is the default agent. The root `AGENTS.md` establishes the workflow;
-the `cew-workflow` skill holds the detailed procedure. To force a specific
-agent, select it in the client or pass it explicitly, for example
-`opencode run --agent plan`.
+`pnpm infra:down` stops the containers; data stays in the named volumes. On
+first start the Postgres container also creates `clipmik_test` (for
+`pnpm test:db`) and `clipmik_shadow` (for `pnpm db:drift`).
 
-The configured default coding model is **DeepSeek V4.1 Flash**
-(`opencode/deepseek-v4.1-flash-free`). **MiMo** (`opencode/mimo-v2.6-flash-free`)
-is an optional secondary model; select it per session rather than changing the
-default. Model IDs are verified against `opencode models`; do not guess IDs.
+All settings live in the repository-root `.env`; see `.env.example` for each
+one. Relative paths (`LOCAL_STORAGE_DIR`, `TEMP_DIR`, `IMPORT_DIRS`) are
+resolved against the repository root.
 
-## The engineering workflow
+## Running
 
-`Understand → Plan → Approval → Implement → Verify → Review → Report`
-
-1. **Understand** — restate the outcome, inspect the repository, ask when a
-   requirement materially changes the work.
-2. **Plan** — the Planner returns files, steps, risks, tests, and acceptance
-   criteria.
-3. **Approval** — the plan and affected files are presented to the user. Work
-   does not start until approval is explicit; silence is not approval.
-4. **Implement** — the Implementer applies the smallest change that satisfies
-   the plan. Edits are limited to this project.
-5. **Verify** — run tests, type checks, and linting; inspect the diff.
-6. **Review** — the Reviewer inspects the completed change independently.
-7. **Report** — what changed, why, files affected, test results, review
-   findings, remaining risks, next step.
-
-Hard limits enforced by configuration: no `git push`, no `git reset --hard`,
-no `git clean`, no `rm -rf`, no `sudo`, no access outside the project
-directory, and no navigation of `.env` secrets by read-only agents. Commits
-and other shell commands require explicit approval.
-
-## Skills
-
-Project skills are discovered from `.opencode/skills/` and the compatibility
-directory `.agents/skills/`:
-
-- `cew-workflow` — **the process definition**. Start here.
-- `brainstorming` — opt-in design exploration (auto-invocation disabled).
-- `writing-plans` — planning procedure used by the Planner.
-- `test-driven-development` — test-first implementation.
-- `systematic-debugging` — root-cause debugging.
-- `verification-before-completion` — evidence before claims.
-- `requesting-code-review` — review request template for the Reviewer.
-- `using-git-worktrees` — optional workspace isolation.
-- `frontend-design` — visual design guidance for UI work.
-- `vercel-react-best-practices` — React/Next.js performance guidance.
-
-Precedence: `.opencode/skills/` overrides `.agents/skills/`, so a project-local
-skill with the same ID replaces a vendored one. Community skills supply
-specialized procedures only; `cew-workflow` and `AGENTS.md` always win on
-process and approval.
-
-`skills-lock.json` records provenance for the vendored skills under
-`.agents/skills/` (upstream repository, commit, path, hash). OpenCode does not
-read this file and the installed CLI has no skill-manager subcommand; it is
-kept as an audit trail for manual re-vendoring. Do not delete it.
-
-## Adding an agent
-
-Create `.opencode/agents/<id>.md` with frontmatter:
-
-```markdown
----
-description: One line the model uses to choose this agent
-mode: subagent        # primary | subagent | all
----
-
-System prompt for the agent.
+```sh
+pnpm dev            # web (http://127.0.0.1:3000) and worker, both in watch mode
 ```
 
-Add its permissions in `opencode.jsonc` under `agents.<id>.permissions`, and
-allow it from `build` by appending a `subagent <id> allow` rule after the
-default `subagent * deny`.
+Or run them separately:
 
-## Adding a skill
-
-Create `.opencode/skills/<id>/SKILL.md` with `name` and `description`
-frontmatter and put supporting files beside it. Keep `description` short and
-specific so the model knows when to load it. To keep a skill out of automatic
-advertising, set:
-
-```yaml
-metadata:
-  opencode/autoinvoke: false
+```sh
+pnpm dev:worker                      # worker only
+pnpm --filter @clipmik/web dev       # web only (dev)
+pnpm build && pnpm --filter @clipmik/web start   # web, production build
+pnpm --filter @clipmik/worker start  # worker, no watch
 ```
 
-The skill remains loadable explicitly by ID.
+Check the stack with `curl http://127.0.0.1:3000/api/health`. It returns
+`{"status":"ok","db":"ok","redis":"ok"}`, or 503 if either service is down.
 
-## Repository layout
+## Making a clip
 
+1. Copy or move a recording into `.data/imports/` (or add your recordings
+   folder to `IMPORT_DIRS`, for example `IMPORT_DIRS=./.data/imports,/Users/me/Videos/Twitch`).
+2. Open http://127.0.0.1:3000, choose the recording (or paste its full path)
+   and click **Import**. The status changes from *processing* to *ready* once
+   FFprobe has read it.
+3. Open the recording. Play it, then use **Set from player** for the start and
+   the end, or type timestamps such as `1:02:03.5`. Browsers cannot play
+   MPEG-TS or FLV directly; for those files, type the timestamps you found in
+   VLC or mpv. Rendering works the same either way.
+4. Click **Create clip**. The clip list shows *queued → running (progress) →
+   completed* and refreshes automatically.
+5. Preview the clip in the page or click **Download**.
+
+Clip length is bounded by `MIN_CLIP_DURATION_MS` and `MAX_CLIP_DURATION_SECONDS`.
+
+### API
+
+| Method | Path | |
+|---|---|---|
+| GET | `/api/health` | DB and Redis status |
+| GET | `/api/imports` | Recordings found in `IMPORT_DIRS` |
+| POST | `/api/imports` | `{ "path": "/abs/path.ts", "title"?: "…" }` → 201 source |
+| GET | `/api/sources`, `/api/sources/:id` | Sources with status and metadata |
+| GET | `/api/sources/:id/stream` | Source video, HTTP Range |
+| POST | `/api/clips` | `{ videoSourceId, title, start, end, preset? }` → 201 clip (409 if the source is not ready) |
+| GET | `/api/clips[?videoSourceId=]`, `/api/clips/:id` | Clip status, progress, error |
+| GET | `/api/clips/:id/video` | Completed clip inline, HTTP Range |
+| GET | `/api/clips/:id/download` | Completed clip as an attachment (409 until completed) |
+
+Errors look like `{ "error": { "code", "message", "fields"? } }`.
+
+## Tests
+
+```sh
+pnpm lint && pnpm typecheck && pnpm test   # unit tests; the real-FFmpeg render test runs when FFmpeg is installed
+pnpm db:migrate:test && pnpm test:db       # database tests against clipmik_test
+pnpm db:drift                              # schema vs. migrations
+pnpm build                                 # production build
+pnpm e2e                                   # needs web + worker running (see below)
 ```
-AGENTS.md            Workflow entry point (auto-loaded)
-README.md            This file
-opencode.jsonc       Agents, permissions, default model
-skills-lock.json     Provenance for vendored skills
-.agents/skills/      Vendored community skills
-.opencode/agents/    Custom CEW agents
-.opencode/skills/    Project-local skills (cew-workflow)
-docs/                Specs and plans
-evals/               Workflow evaluations
-```
 
-## Security limitations
+`pnpm e2e` runs against the live stack. It generates a 20 s 720p MPEG-TS
+recording, checks that a path outside `IMPORT_DIRS` is refused, then imports
+the file, waits for the probe and checks Range responses (206/416). Finally it
+creates a 7.5 s clip, waits for the worker, downloads the MP4 and verifies with
+FFprobe that it is 1080×1920 H.264/AAC of the right length.
 
-OpenCode permissions are not an operating-system sandbox. `shell` runs with
-the host user's authority, and its directory inference is best effort, so a
-shell allowlist reduces risk but cannot prove every command is harmless. The
-read-time `.env` rules do not stop a test runner or script from reading those
-files itself. Skill and agent instructions are advisory prompts; only
-permission rules are enforced. Keep secrets out of the repository, review
-approval requests, and avoid saving broad "allow always" patterns.
+GitHub Actions (`.github/workflows/ci.yml`) runs all of the above on every
+push and pull request, with Postgres and Redis service containers.
+
+## Security model (M1)
+
+- Web and Docker services listen on `127.0.0.1` only.
+- Requests whose `Host` is not a loopback name are refused (DNS rebinding), and
+  state-changing requests with a foreign `Origin` are refused (cross-site requests).
+- Only files inside `IMPORT_DIRS` can be imported, and only stored objects
+  (looked up by database id) can be streamed or downloaded. There is no
+  endpoint that reads an arbitrary path.
+- Credentials in `.env.example` are development placeholders. Never commit `.env`.
+
+## Development workflow
+
+This repository uses the CEW agent workflow (`AGENTS.md`, `.opencode/`,
+`opencode.jsonc`): plan, approval, implement, verify, review. Plans and handoff
+notes live in `docs/plans/`. OpenCode permissions are not an OS sandbox; see
+`AGENTS.md`.
