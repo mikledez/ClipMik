@@ -11,6 +11,7 @@
   "dependencies": {
     "@clipmik/core": "workspace:*",
     "@clipmik/db": "workspace:*",
+    "@clipmik/queue": "workspace:*",
     "bullmq": "^6.7.13",
     "dotenv": "^17.4.2",
     "ioredis": "^6.1.1"

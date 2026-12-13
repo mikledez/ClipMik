@@ -12,7 +12,7 @@ describe('parseConfig', () => {
     expect(config.storageDriver).toBe('local');
     expect(config.localStorageDir).toBe('./.data/storage');
     expect(config.tempDir).toBe('./.data/tmp');
-    expect(config.maxUploadMb).toBe(1024);
+    expect(config.importDirs).toEqual(['./.data/imports']);
     expect(config.maxClipDurationSeconds).toBe(3600);
     expect(config.minClipDurationMs).toBe(500);
     expect(config.outputDurationToleranceMs).toBe(350);
@@ -22,13 +22,22 @@ describe('parseConfig', () => {
     expect(config.logLevel).toBe('info');
   });
 
-  it('derives byte and millisecond limits', () => {
+  it('derives millisecond limits', () => {
     const config = parseConfig({
-      MAX_UPLOAD_MB: '2',
       MAX_CLIP_DURATION_SECONDS: '90',
     });
-    expect(config.maxUploadBytes).toBe(2 * 1024 * 1024);
     expect(config.maxClipDurationMs).toBe(90_000);
+  });
+
+  it('parses comma-separated import directories', () => {
+    const config = parseConfig({
+      IMPORT_DIRS: ' ./one , ./two ,, ',
+    });
+    expect(config.importDirs).toEqual(['./one', './two']);
+  });
+
+  it('rejects IMPORT_DIRS with no usable entries', () => {
+    expect(() => parseConfig({ IMPORT_DIRS: ' , , ' })).toThrow(ValidationError);
   });
 
   it('accepts only the local storage driver', () => {
@@ -42,7 +51,7 @@ describe('parseConfig', () => {
   });
 
   it('rejects invalid numbers and values as ValidationError', () => {
-    expect(() => parseConfig({ MAX_UPLOAD_MB: 'abc' })).toThrow(ValidationError);
+    expect(() => parseConfig({ WORKER_CONCURRENCY: 'abc' })).toThrow(ValidationError);
     expect(() => parseConfig({ PORT: '0' })).toThrow(ValidationError);
     expect(() => parseConfig({ MAX_CLIP_DURATION_SECONDS: '-1' })).toThrow(ValidationError);
     expect(() => parseConfig({ LOG_LEVEL: 'verbose' })).toThrow(ValidationError);

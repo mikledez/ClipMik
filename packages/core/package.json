@@ -13,6 +13,11 @@
       "types": "./src/contracts.ts",
       "import": "./src/contracts.ts",
       "default": "./src/contracts.ts"
+    },
+    "./time": {
+      "types": "./src/time.ts",
+      "import": "./src/time.ts",
+      "default": "./src/time.ts"
     }
   },
   "types": "./src/index.ts",

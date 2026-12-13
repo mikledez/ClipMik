@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -183,6 +183,31 @@ describe('createRenderClipProcessor', () => {
     });
     expect(repository.failClip).not.toHaveBeenCalled();
     await expectNoLeftovers();
+  });
+
+  it('renders from a locally available source without copying or deleting it', async () => {
+    const storageDir = await mkdtemp(join(tmpdir(), 'clipmik-render-source-'));
+    try {
+      const storedPath = join(storageDir, 'source.mp4');
+      await writeFile(storedPath, 'source bytes');
+      storage.localPath = vi.fn(async () => storedPath);
+
+      const repository = createFakeRepository();
+      const ffmpeg = createFakeRunProcess();
+
+      await processorFor(repository, ffmpeg.run)(createJob());
+
+      expect(storage.localPath).toHaveBeenCalledWith('sources/vs_1/video.mp4');
+      expect(storage.get).not.toHaveBeenCalled();
+      const ffmpegCall = ffmpeg.calls[0];
+      expect(ffmpegCall?.args).toEqual(expect.arrayContaining([storedPath]));
+      expect(ffmpegCall?.retainStdout).toBe(false);
+      expect(await readdir(tempDir)).toEqual([]);
+      expect(await readFile(storedPath, 'utf8')).toBe('source bytes');
+      await expectNoLeftovers();
+    } finally {
+      await rm(storageDir, { recursive: true, force: true });
+    }
   });
 
   it('writes throttled progress capped below 100', async () => {

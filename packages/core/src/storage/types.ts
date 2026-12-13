@@ -32,4 +32,23 @@ export interface Storage {
   stat(key: string): Promise<{ sizeBytes: number } | null>;
 
   delete(key: string): Promise<void>;
+
+  /**
+   * Optional capability: return the absolute path of an existing stored regular
+   * file so it can be read in place without copying. The path is for read-only
+   * use; callers must not mutate or delete the stored file.
+   *
+   * Rejects with `StorageError` when the object is missing, a symlink, or not a
+   * regular file (the same checks `get` applies).
+   */
+  localPath?(key: string): Promise<string>;
+
+  /**
+   * Optional capability: publish an existing local file at `key`, avoiding a
+   * full copy when the platform allows it. Implementations may hard-link the
+   * source, clone it (copy-on-write), or copy it.
+   *
+   * Returns the stored object size in bytes.
+   */
+  importFile?(sourcePath: string, key: string): Promise<{ sizeBytes: number }>;
 }

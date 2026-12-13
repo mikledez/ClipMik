@@ -28,16 +28,13 @@ const envSchema = z.object({
     .string()
     .min(1)
     .default('postgresql://clipmik:clipmik@localhost:5432/clipmik?schema=public'),
-  POSTGRES_USER: z.string().min(1).default('clipmik'),
-  POSTGRES_PASSWORD: z.string().default('clipmik'),
-  POSTGRES_DB: z.string().min(1).default('clipmik'),
   REDIS_URL: z.string().min(1).default('redis://localhost:6379'),
 
   STORAGE_DRIVER: z.string().min(1).default('local'),
   LOCAL_STORAGE_DIR: z.string().min(1).default('./.data/storage'),
   TEMP_DIR: z.string().min(1).default('./.data/tmp'),
+  IMPORT_DIRS: z.string().min(1).default('./.data/imports'),
 
-  MAX_UPLOAD_MB: positiveInt(1024),
   MAX_CLIP_DURATION_SECONDS: positiveInt(3600),
   MIN_CLIP_DURATION_MS: nonNegativeInt(500),
   OUTPUT_DURATION_TOLERANCE_MS: nonNegativeInt(350),
@@ -66,19 +63,13 @@ export interface AppConfig {
 
   databaseUrl: string;
   redisUrl: string;
-  postgres: {
-    user: string;
-    password: string;
-    database: string;
-  };
 
   storageDriver: 'local';
   localStorageDir: string;
   tempDir: string;
+  /** Comma-separated `IMPORT_DIRS`, trimmed and with empty entries removed. */
+  importDirs: string[];
 
-  maxUploadMb: number;
-  /** Derived from `maxUploadMb`. */
-  maxUploadBytes: number;
   maxClipDurationSeconds: number;
   /** Derived from `maxClipDurationSeconds`. */
   maxClipDurationMs: number;
@@ -118,21 +109,22 @@ export function parseConfig(env: Record<string, string | undefined> = process.en
     throw new ValidationError(LOCAL_ONLY_STORAGE_MESSAGE(parsed.STORAGE_DRIVER));
   }
 
+  const importDirs = parsed.IMPORT_DIRS.split(',')
+    .map((dir) => dir.trim())
+    .filter((dir) => dir.length > 0);
+  if (importDirs.length === 0) {
+    throw new ValidationError('IMPORT_DIRS must contain at least one directory');
+  }
+
   return {
     nodeEnv: parsed.NODE_ENV,
     port: parsed.PORT,
     databaseUrl: parsed.DATABASE_URL,
     redisUrl: parsed.REDIS_URL,
-    postgres: {
-      user: parsed.POSTGRES_USER,
-      password: parsed.POSTGRES_PASSWORD,
-      database: parsed.POSTGRES_DB,
-    },
     storageDriver: 'local',
     localStorageDir: parsed.LOCAL_STORAGE_DIR,
     tempDir: parsed.TEMP_DIR,
-    maxUploadMb: parsed.MAX_UPLOAD_MB,
-    maxUploadBytes: parsed.MAX_UPLOAD_MB * 1024 * 1024,
+    importDirs,
     maxClipDurationSeconds: parsed.MAX_CLIP_DURATION_SECONDS,
     maxClipDurationMs: parsed.MAX_CLIP_DURATION_SECONDS * 1000,
     minClipDurationMs: parsed.MIN_CLIP_DURATION_MS,

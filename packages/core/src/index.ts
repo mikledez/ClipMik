@@ -27,6 +27,7 @@ export * from './ffmpeg/progress';
 export * from './storage/types';
 export * from './storage/keys';
 export * from './storage/local';
+export * from './storage/import-path';
 export * from './storage/factory';
 export * from './storage/sweep';
 export * from './upload/containers';

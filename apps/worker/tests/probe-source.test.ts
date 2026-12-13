@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -115,6 +115,51 @@ describe('createProbeSourceProcessor', () => {
     });
     expect(repository.markSourceFailed).not.toHaveBeenCalled();
     expect(await readdir(tempDir)).toEqual([]);
+  });
+
+  it('probes a locally available source in place without copying or deleting it', async () => {
+    const storageDir = await mkdtemp(join(tmpdir(), 'clipmik-probe-storage-'));
+    try {
+      const storedPath = join(storageDir, 'video.mp4');
+      await writeFile(storedPath, 'stored bytes');
+
+      const repository = createFakeRepository();
+      repository.getSource.mockResolvedValue({
+        id: 'vs_1',
+        storageKey: 'sources/vs_1/video.mp4',
+        status: 'PROCESSING',
+      });
+      const storage = {
+        get: vi.fn(),
+        localPath: vi.fn(async () => storedPath),
+      } as unknown as Storage;
+      const run = vi.fn(async () => ({
+        stdout: PROBE_JSON,
+        stderr: '',
+        exitCode: 0,
+      }));
+
+      const processor = createProbeSourceProcessor({
+        repository: asRepository(repository),
+        storage,
+        config,
+        logger,
+        runProcess: run as unknown as RunProcess,
+        tempDir,
+      });
+
+      await processor(createJob());
+
+      expect(storage.localPath).toHaveBeenCalledWith('sources/vs_1/video.mp4');
+      expect(storage.get).not.toHaveBeenCalled();
+      expect(run).toHaveBeenCalledWith(
+        expect.objectContaining({ args: expect.arrayContaining([storedPath]) }),
+      );
+      expect(await readdir(tempDir)).toEqual([]);
+      await expect(stat(storedPath)).resolves.toBeDefined();
+    } finally {
+      await rm(storageDir, { recursive: true, force: true });
+    }
   });
 
   it('marks the source FAILED on the final attempt and does not rethrow', async () => {

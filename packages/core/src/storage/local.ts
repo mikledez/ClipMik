@@ -21,6 +21,17 @@ function errorCode(error: unknown): string | undefined {
   return (error as NodeJS.ErrnoException | undefined)?.code;
 }
 
+/** Errors where a hard link is impossible but a copy still works. */
+function isLinkFallbackCode(code: string | undefined): boolean {
+  return (
+    code === 'EXDEV' ||
+    code === 'EPERM' ||
+    code === 'ENOTSUP' ||
+    code === 'EMLINK' ||
+    code === 'EACCES'
+  );
+}
+
 /**
  * Local-disk storage. All object keys are relative to `baseDir`; staging files
  * live under `<baseDir>/.staging` and are never addressable through the public
@@ -299,6 +310,96 @@ export class LocalStorage implements Storage {
         return null;
       }
       throw new StorageError(`Failed to stat object "${key}"`, { cause: error });
+    }
+  }
+
+  async localPath(key: string): Promise<string> {
+    const fullPath = this.resolveKey(key);
+
+    let info;
+    try {
+      info = await fsp.lstat(fullPath);
+    } catch (error) {
+      if (errorCode(error) === 'ENOENT') {
+        throw new StorageError(`Object not found: "${key}"`, { cause: error });
+      }
+      throw new StorageError(`Failed to stat object "${key}"`, { cause: error });
+    }
+    if (info.isSymbolicLink()) {
+      throw new StorageError(`Refusing to follow symlink: "${key}"`);
+    }
+    if (!info.isFile()) {
+      throw new StorageError(`Object is not a regular file: "${key}"`);
+    }
+
+    return fullPath;
+  }
+
+  async importFile(sourcePath: string, key: string): Promise<{ sizeBytes: number }> {
+    if (
+      typeof sourcePath !== 'string' ||
+      sourcePath.trim().length === 0 ||
+      !isAbsolute(sourcePath)
+    ) {
+      throw new ValidationError('sourcePath must be an absolute path');
+    }
+
+    let sourceInfo;
+    try {
+      sourceInfo = await fsp.lstat(sourcePath);
+    } catch (error) {
+      if (errorCode(error) === 'ENOENT') {
+        throw new StorageError(`Import source not found: "${sourcePath}"`, { cause: error });
+      }
+      throw new StorageError(`Failed to inspect import source "${sourcePath}"`, { cause: error });
+    }
+    if (sourceInfo.isSymbolicLink()) {
+      throw new StorageError('Refusing to import a symlinked file');
+    }
+    if (!sourceInfo.isFile()) {
+      throw new StorageError('Import source is not a regular file');
+    }
+
+    await this.ensureReady();
+    const staging = await this.createStagingPath('import');
+    // Replace the placeholder with a hardlink or copy of the source.
+    await fsp.unlink(staging).catch(() => undefined);
+
+    try {
+      // A hard link shares the source inode, so commitFile's read/write fsync
+      // would need write access to the user's original. Only link writable
+      // sources; otherwise use copyFile (which may clone on APFS/btrfs).
+      let useCopy = !(await this.canWrite(sourcePath));
+      if (!useCopy) {
+        try {
+          await fsp.link(sourcePath, staging);
+        } catch (error) {
+          if (!isLinkFallbackCode(errorCode(error))) {
+            throw error;
+          }
+          useCopy = true;
+        }
+      }
+      if (useCopy) {
+        await fsp.copyFile(sourcePath, staging, fsConstants.COPYFILE_FICLONE);
+      }
+      return await this.commitFile(staging, key);
+    } catch (error) {
+      await fsp.unlink(staging).catch(() => undefined);
+      if (error instanceof ValidationError || error instanceof StorageError) {
+        throw error;
+      }
+      throw new StorageError(`Failed to import file at "${key}"`, { cause: error });
+    }
+  }
+
+  /** True when the file can be opened read/write, required by commitFile's fsync. */
+  private async canWrite(path: string): Promise<boolean> {
+    try {
+      await fsp.access(path, fsConstants.W_OK);
+      return true;
+    } catch {
+      return false;
     }
   }
 

@@ -41,6 +41,36 @@ export async function downloadToTemp(
   }
 }
 
+/** A readable source path plus a release hook that cleans up any temp copy. */
+export interface LocalSource {
+  path: string;
+  release: () => Promise<void>;
+}
+
+/**
+ * Open a stored object for reading.
+ *
+ * When the storage driver can expose the stored file directly (`localPath`),
+ * it is used in place and `release` is a no-op — the stored file is never
+ * copied or deleted. Otherwise the object is downloaded to a private temp file
+ * and `release` removes it.
+ */
+export async function openLocalSource(
+  storage: Storage,
+  key: string,
+  dir: string,
+  prefix: TempFilePrefix,
+  signal?: AbortSignal,
+): Promise<LocalSource> {
+  if (storage.localPath !== undefined) {
+    const path = await storage.localPath(key);
+    return { path, release: async () => undefined };
+  }
+
+  const tempPath = await downloadToTemp(storage, key, dir, prefix, signal);
+  return { path: tempPath, release: () => removeQuietly(tempPath) };
+}
+
 /** Unlink a file, ignoring every error (missing file, permissions, races). */
 export async function removeQuietly(path: string): Promise<void> {
   await fsp.unlink(path).catch(() => undefined);

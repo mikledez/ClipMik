@@ -254,4 +254,81 @@ describe('LocalStorage', () => {
     expect(await readFile(targetPath, 'utf8')).toBe('target');
     expect((await lstat(linkedStagingPath)).isSymbolicLink()).toBe(true);
   });
+
+  describe('localPath', () => {
+    it('returns the absolute path of a stored regular file', async () => {
+      const stagingPath = await storage.createStagingPath('source');
+      await writeFile(stagingPath, 'in place');
+      await storage.commitFile(stagingPath, 'sources/vs_12/in-place.mp4');
+
+      const path = await storage.localPath('sources/vs_12/in-place.mp4');
+      expect(path).toBe(join(baseDir, 'sources/vs_12/in-place.mp4'));
+      expect(await readFile(path, 'utf8')).toBe('in place');
+    });
+
+    it('rejects a missing object', async () => {
+      await expect(storage.localPath('sources/vs_12/missing.mp4')).rejects.toThrow(
+        /Object not found/,
+      );
+    });
+
+    it('rejects a symlinked object', async () => {
+      const targetPath = join(baseDir, 'local-target.mp4');
+      await writeFile(targetPath, 'target');
+      await mkdir(join(baseDir, 'sources/vs_13'), { recursive: true });
+      await symlink(targetPath, join(baseDir, 'sources/vs_13/link.mp4'));
+
+      await expect(storage.localPath('sources/vs_13/link.mp4')).rejects.toThrow(/symlink/);
+    });
+
+    it('rejects traversal keys', async () => {
+      await expect(storage.localPath('../escape.mp4')).rejects.toThrow(StorageError);
+    });
+  });
+
+  describe('importFile', () => {
+    it('hard-links a writable source and keeps the original', async () => {
+      const sourcePath = join(baseDir, 'import-source.mp4');
+      await writeFile(sourcePath, 'imported bytes');
+      const sourceInfo = await stat(sourcePath);
+      const key = 'sources/vs_14/imported.mp4';
+
+      const result = await storage.importFile(sourcePath, key);
+      expect(result.sizeBytes).toBe(14);
+
+      const storedPath = join(baseDir, key);
+      const storedInfo = await stat(storedPath);
+      expect(storedInfo.ino).toBe(sourceInfo.ino);
+      expect(await readFile(storedPath, 'utf8')).toBe('imported bytes');
+      // The original is the same inode, so it must still exist untouched.
+      expect(await readFile(sourcePath, 'utf8')).toBe('imported bytes');
+      expect(await readdir(storage.stagingDir)).toEqual([]);
+    });
+
+    it('rejects a non-absolute source path', async () => {
+      await expect(storage.importFile('relative.mp4', 'sources/vs_14/x.mp4')).rejects.toThrow(
+        ValidationError,
+      );
+    });
+
+    it('rejects a symlinked source', async () => {
+      const targetPath = join(baseDir, 'import-target.mp4');
+      await writeFile(targetPath, 'target');
+      const linkPath = join(baseDir, 'import-link.mp4');
+      await symlink(targetPath, linkPath);
+
+      await expect(
+        storage.importFile(linkPath, 'sources/vs_14/linked.mp4'),
+      ).rejects.toThrow(/symlink/);
+    });
+
+    it('rejects a directory source', async () => {
+      const directory = join(baseDir, 'import-dir');
+      await mkdir(directory);
+
+      await expect(
+        storage.importFile(directory, 'sources/vs_14/dir.mp4'),
+      ).rejects.toThrow(/not a regular file/);
+    });
+  });
 });

@@ -34,9 +34,13 @@ export function probeJobId(videoSourceId: string): string {
   return `probe-${videoSourceId}`;
 }
 
+/**
+ * Deterministic render job id, mirroring `probe-<id>` so the two job families
+ * are easy to tell apart in logs and BullMQ.
+ */
 export function renderJobId(clipId: string): string {
   assertJobIdPart(clipId);
-  return clipId;
+  return `render-${clipId}`;
 }
 
 /** Completed jobs retained per queue; enough for reconcile/debug without unbounded growth. */

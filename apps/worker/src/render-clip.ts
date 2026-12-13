@@ -19,7 +19,7 @@ import {
 import { toErrorMessage } from './error-message';
 import type { RunProcess } from './process';
 import type { WorkerRepository } from './repository';
-import { downloadToTemp, removeQuietly } from './temp-file';
+import { openLocalSource, removeQuietly, type LocalSource } from './temp-file';
 
 export interface RenderClipDeps {
   repository: WorkerRepository;
@@ -47,18 +47,16 @@ export const PROGRESS_MIN_INTERVAL_MS = 2_000;
 /** ...and only when it has risen by at least this many points. */
 export const PROGRESS_MIN_STEP = 5;
 
-/** FFmpeg stderr can be large on long renders; keep well above the default cap. */
-const RENDER_MAX_BUFFER_BYTES = 64 * 1024 * 1024;
-
 /** At least 5 minutes, or 20x the clip length for long clips. */
 export function defaultRenderTimeoutMs(clipDurationMs: number): number {
   return Math.max(5 * 60_000, 20 * clipDurationMs);
 }
 
 /**
- * Render one clip: download the source, cut and reframe it with FFmpeg into a
- * staging file, verify the output with FFprobe, publish it atomically, and
- * mark the clip COMPLETED.
+ * Render one clip: open the source (in place when storage supports it,
+ * otherwise a temp copy), cut and reframe it with FFmpeg into a staging file,
+ * verify the output with FFprobe, publish it atomically, and mark the clip
+ * COMPLETED.
  *
  * Failure policy matches the probe processor: transient errors are rethrown
  * so BullMQ retries; on the final attempt the clip is marked FAILED and the
@@ -108,7 +106,7 @@ export function createRenderClipProcessor(deps: RenderClipDeps): RenderClipProce
       return;
     }
 
-    let tempPath: string | undefined;
+    let sourceFile: LocalSource | undefined;
     let stagingPath: string | undefined;
     let committed = false;
     const key = buildClipKey(clipId);
@@ -134,7 +132,7 @@ export function createRenderClipProcessor(deps: RenderClipDeps): RenderClipProce
       const workSignal =
         signal === undefined ? timeoutSignal : AbortSignal.any([signal, timeoutSignal]);
 
-      tempPath = await downloadToTemp(
+      sourceFile = await openLocalSource(
         storage,
         clip.source.storageKey,
         deps.tempDir,
@@ -148,7 +146,7 @@ export function createRenderClipProcessor(deps: RenderClipDeps): RenderClipProce
         await runProcess({
           command: config.ffmpegPath,
           args: buildClipArgs({
-            inputPath: tempPath,
+            inputPath: sourceFile.path,
             outputPath: stagingPath,
             startMs: clip.startMs,
             endMs: clip.endMs,
@@ -156,7 +154,7 @@ export function createRenderClipProcessor(deps: RenderClipDeps): RenderClipProce
           }),
           signal: workSignal,
           onStdout: progress.feed,
-          maxBufferBytes: RENDER_MAX_BUFFER_BYTES,
+          retainStdout: false,
         });
       } finally {
         await progress.settle();
@@ -225,8 +223,8 @@ export function createRenderClipProcessor(deps: RenderClipDeps): RenderClipProce
       }
       throw error;
     } finally {
-      if (tempPath !== undefined) {
-        await removeQuietly(tempPath);
+      if (sourceFile !== undefined) {
+        await sourceFile.release();
       }
       if (stagingPath !== undefined && !committed) {
         await removeQuietly(stagingPath);

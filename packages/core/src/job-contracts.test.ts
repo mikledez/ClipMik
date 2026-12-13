@@ -21,7 +21,7 @@ describe('job contracts', () => {
 
   it('builds deterministic ids without colons', () => {
     expect(probeJobId('vs_123')).toBe('probe-vs_123');
-    expect(renderJobId('clip_123')).toBe('clip_123');
+    expect(renderJobId('clip_123')).toBe('render-clip_123');
     expect(probeJobId('vs_123')).not.toContain(':');
     expect(renderJobId('clip_123')).not.toContain(':');
   });

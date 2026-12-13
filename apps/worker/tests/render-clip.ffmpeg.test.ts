@@ -114,7 +114,8 @@ describe.skipIf(!ffmpegAvailable)('render-clip with real FFmpeg', () => {
     expect(probe.height).toBe(1920);
     expect(probe.hasAudio).toBe(true);
 
-    expect(await readdir(tempDir)).toEqual([]);
+    // Local storage is read in place: no temp copy of the source is ever made.
+    expect(await readdir(tempDir).catch(() => [])).toEqual([]);
     expect(await readdir(join(root, 'storage', '.staging'))).toEqual([]);
   }, 60_000);
 });

@@ -14,7 +14,7 @@ import {
 
 import { toErrorMessage } from './error-message';
 import type { RunProcess } from './process';
-import { downloadToTemp, removeQuietly } from './temp-file';
+import { openLocalSource, type LocalSource } from './temp-file';
 import type { WorkerRepository } from './repository';
 
 export interface ProbeSourceDeps {
@@ -52,7 +52,8 @@ function assertProbeBounds(probe: ProbeResult): void {
 }
 
 /**
- * Download the source to a temp file, probe it, and persist the result.
+ * Open the source (in place when storage supports it, otherwise a temp copy),
+ * probe it, and persist the result.
  *
  * Retry policy is deliberately split: transient failures (storage, process)
  * are rethrown so BullMQ retries, but on the final attempt the source row is
@@ -82,13 +83,13 @@ export function createProbeSourceProcessor(deps: ProbeSourceDeps): ProbeSourcePr
       return;
     }
 
-    let tempPath: string | undefined;
+    let sourceFile: LocalSource | undefined;
     try {
-      tempPath = await downloadToTemp(storage, source.storageKey, deps.tempDir, 'probe', signal);
+      sourceFile = await openLocalSource(storage, source.storageKey, deps.tempDir, 'probe', signal);
 
       const result = await runProcess({
         command: config.ffprobePath,
-        args: buildProbeArgs(tempPath),
+        args: buildProbeArgs(sourceFile.path),
         signal,
       });
       const probe = parseProbeJson(result.stdout);
@@ -140,8 +141,8 @@ export function createProbeSourceProcessor(deps: ProbeSourceDeps): ProbeSourcePr
       }
       throw error;
     } finally {
-      if (tempPath !== undefined) {
-        await removeQuietly(tempPath);
+      if (sourceFile !== undefined) {
+        await sourceFile.release();
       }
     }
   };
