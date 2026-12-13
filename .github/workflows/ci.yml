@@ -1,0 +1,99 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: clipmik
+          POSTGRES_PASSWORD: clipmik
+          POSTGRES_DB: clipmik
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U clipmik -d clipmik"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+
+    # CI-only throwaway credentials for the service containers above.
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://clipmik:clipmik@localhost:5432/clipmik?schema=public
+      TEST_DATABASE_URL: postgresql://clipmik:clipmik@localhost:5432/clipmik_test
+      SHADOW_DATABASE_URL: postgresql://clipmik:clipmik@localhost:5432/clipmik_shadow
+      REDIS_URL: redis://localhost:6379
+      LOCAL_STORAGE_DIR: ${{ github.workspace }}/.data/storage
+      TEMP_DIR: ${{ github.workspace }}/.data/tmp
+      IMPORT_DIRS: ${{ github.workspace }}/.data/imports
+      RECONCILE_INTERVAL_MS: "5000"
+      NEXT_TELEMETRY_DISABLED: "1"
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install FFmpeg
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        run: pnpm lint
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Unit tests (includes the real FFmpeg render test)
+        run: pnpm test
+
+      - name: Create test and shadow databases
+        env:
+          PGPASSWORD: clipmik
+        run: |
+          psql -h localhost -U clipmik -d clipmik -c 'CREATE DATABASE clipmik_test'
+          psql -h localhost -U clipmik -d clipmik -c 'CREATE DATABASE clipmik_shadow'
+      - name: Apply migrations
+        run: pnpm db:migrate:deploy && pnpm db:migrate:test
+      - name: Migration drift check
+        run: pnpm db:drift
+      - name: Database tests
+        run: pnpm test:db
+
+      - name: Production build
+        run: pnpm build
+
+      - name: End-to-end (real worker, Postgres, Redis)
+        run: |
+          mkdir -p .data/imports
+          pnpm --filter @clipmik/worker start > worker.log 2>&1 &
+          pnpm --filter @clipmik/web start > web.log 2>&1 &
+          for i in $(seq 1 60); do
+            curl -fs http://127.0.0.1:3000/api/health && break
+            sleep 1
+          done
+          pnpm e2e
+      - name: Service logs
+        if: failure()
+        run: tail -n 100 worker.log web.log || true
