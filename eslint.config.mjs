@@ -25,6 +25,10 @@ export default tseslint.config(
     rules: {
       // TypeScript already reports undefined identifiers; scripts are Node-only.
       'no-undef': 'off',
+      '@typescript-eslint/no-unused-vars': [
+        'error',
+        { argsIgnorePattern: '^_', varsIgnorePattern: '^_' },
+      ],
     },
   },
 );
